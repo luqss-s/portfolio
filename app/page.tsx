@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence, useScroll, useTransform, useSpring } from "framer-motion";
 import Lenis from "lenis";
-import { ExternalLink, Terminal, Mail, FileDown, Layout, Code2, ArrowUpRight, Menu, X } from "lucide-react";
+import { ExternalLink, Terminal, Mail, FileDown, Layout, Code2, ArrowUpRight, Menu, X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
 import { SiJavascript, SiPython, SiR, SiHtml5, SiCss, SiDotnet, SiReact, SiTailwindcss, SiMysql, SiFirebase, SiAndroidstudio, SiGit } from "react-icons/si";
 import { createClient } from "@supabase/supabase-js";
 import Image from "next/image";
@@ -355,6 +355,172 @@ const LivePreviewImage = ({ liveUrl, fallbackSrc, alt, className = "", fill, siz
   );
 };
 
+// ─── Screenshot Lightbox (click-to-enlarge, drag + wheel zoom) ──────────────
+const ScreenshotLightbox = ({ images, index, title, onClose, onIndexChange }: {
+  images: string[];
+  index: number;
+  title?: string;
+  onClose: () => void;
+  onIndexChange: (i: number) => void;
+}) => {
+  const [zoom, setZoom] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{ startX: number; startY: number; ox: number; oy: number } | null>(null);
+  const MIN_ZOOM = 1, MAX_ZOOM = 5;
+  const hasMultiple = images.length > 1;
+
+  const reset = () => { setZoom(1); setOffset({ x: 0, y: 0 }); };
+  const zoomBy = (factor: number) => {
+    setZoom(prev => {
+      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev * factor));
+      if (next === MIN_ZOOM) setOffset({ x: 0, y: 0 });
+      return next;
+    });
+  };
+  const goTo = (i: number) => { onIndexChange(i); reset(); };
+
+  // Lock page scroll while open
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, []);
+
+  // Wheel zoom (native, non-passive so we can preventDefault)
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Keyboard controls
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === '+' || e.key === '=') zoomBy(1.25);
+      else if (e.key === '-') zoomBy(1 / 1.25);
+      else if (e.key === '0') reset();
+      else if (e.key === 'ArrowLeft' && hasMultiple) goTo((index - 1 + images.length) % images.length);
+      else if (e.key === 'ArrowRight' && hasMultiple) goTo((index + 1) % images.length);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, hasMultiple, images.length]);
+
+  useEffect(() => { reset(); }, [index]);
+
+  const altText = `${title || 'Project'} screenshot ${index + 1}`;
+  const toolbarBtn = "flex items-center justify-center gap-2 px-3 py-2 rounded-full text-[11px] font-bold tracking-widest uppercase text-zinc-200 border border-white/10 bg-black/50 hover:bg-white hover:text-black transition-all duration-200";
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[70] bg-black/90 backdrop-blur-md flex items-center justify-center"
+      onClick={onClose}
+    >
+      {/* Image stage */}
+      <div
+        ref={stageRef}
+        className="absolute inset-0 flex items-center justify-center p-4 sm:p-10 touch-none"
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={() => (zoom > 1 ? reset() : setZoom(2))}
+        onPointerDown={(e) => {
+          if (zoom <= 1) return;
+          (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+          dragRef.current = { startX: e.clientX, startY: e.clientY, ox: offset.x, oy: offset.y };
+        }}
+        onPointerMove={(e) => {
+          if (!dragRef.current) return;
+          setOffset({
+            x: dragRef.current.ox + (e.clientX - dragRef.current.startX),
+            y: dragRef.current.oy + (e.clientY - dragRef.current.startY),
+          });
+        }}
+        onPointerUp={() => { dragRef.current = null; }}
+        onPointerCancel={() => { dragRef.current = null; }}
+      >
+        <AnimatePresence mode="wait">
+          <motion.img
+            key={index}
+            src={images[index]}
+            alt={altText}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.25 }}
+            draggable={false}
+            className="max-w-full max-h-full object-contain select-none shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] rounded-lg"
+            style={{
+              transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
+              cursor: zoom > 1 ? 'grab' : 'zoom-in',
+              transition: dragRef.current ? 'none' : 'transform 0.2s ease-out',
+            }}
+          />
+        </AnimatePresence>
+      </div>
+
+      {/* Close */}
+      <button
+        onClick={onClose}
+        aria-label="Close"
+        className="absolute top-4 right-4 sm:top-6 sm:right-6 z-10 w-11 h-11 flex items-center justify-center rounded-full bg-black/60 border border-white/10 text-white hover:bg-white hover:text-black transition-all duration-200 shadow-lg"
+      >
+        <X size={20} />
+      </button>
+
+      {/* Prev / Next */}
+      {hasMultiple && (
+        <>
+          <button
+            onClick={(e) => { e.stopPropagation(); goTo((index - 1 + images.length) % images.length); }}
+            aria-label="Previous screenshot"
+            className="absolute left-2 sm:left-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 flex items-center justify-center rounded-full bg-black/60 border border-white/10 text-white hover:bg-white hover:text-black transition-all duration-200 shadow-lg"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); goTo((index + 1) % images.length); }}
+            aria-label="Next screenshot"
+            className="absolute right-2 sm:right-6 top-1/2 -translate-y-1/2 z-10 w-11 h-11 flex items-center justify-center rounded-full bg-black/60 border border-white/10 text-white hover:bg-white hover:text-black transition-all duration-200 shadow-lg"
+          >
+            <ChevronRight size={22} />
+          </button>
+        </>
+      )}
+
+      {/* Toolbar */}
+      <div
+        className="absolute bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2 py-2 rounded-full bg-black/60 border border-white/10 backdrop-blur-md shadow-lg"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom out" className={toolbarBtn}>
+          <ZoomOut size={15} /><span className="hidden sm:inline">Out</span>
+        </button>
+        <span className="min-w-[48px] text-center text-[11px] font-mono font-bold text-white/80">{Math.round(zoom * 100)}%</span>
+        <button onClick={() => zoomBy(1.25)} aria-label="Zoom in" className={toolbarBtn}>
+          <ZoomIn size={15} /><span className="hidden sm:inline">In</span>
+        </button>
+        <button onClick={reset} aria-label="Reset zoom" className={toolbarBtn}>
+          <RotateCcw size={14} />
+        </button>
+        {hasMultiple && (
+          <span className="px-2 text-[11px] font-mono font-bold text-white/80">{index + 1} / {images.length}</span>
+        )}
+      </div>
+    </motion.div>
+  );
+};
+
 export default function Portfolio() {
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -386,6 +552,7 @@ function MainPortfolioContent() {
   const [activeTab, setActiveTab] = useState<'experience' | 'education'>('experience');
   const [selectedProject, setSelectedProject] = useState<any | null>(null);
   const [modalPreviewTab, setModalPreviewTab] = useState<'screenshots' | 'live'>('screenshots');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // 1. Lenis Smooth Scroll
@@ -556,21 +723,6 @@ function MainPortfolioContent() {
     };
     fetchProjects();
   }, []);
-
-  // Auto Slideshow Logic
-  useEffect(() => {
-    if (!selectedProject || !Array.isArray(selectedProject.images) || selectedProject.images.length <= 1) return;
-
-    const interval = setInterval(() => {
-      setSelectedProject((prev: any) => {
-        if (!prev) return null;
-        const nextIndex = ((prev.currentImageIndex || 0) + 1) % prev.images.length;
-        return { ...prev, currentImageIndex: nextIndex };
-      });
-    }, 4000);
-
-    return () => clearInterval(interval);
-  }, [selectedProject?.title, selectedProject?.images?.length]);
 
   const getYoutubeId = (url: string) => {
     if (!url) return null;
@@ -1164,55 +1316,97 @@ function MainPortfolioContent() {
                     )}
 
                     {/* Screenshots Tab */}
-                    {modalPreviewTab === 'screenshots' && (
+                    {modalPreviewTab === 'screenshots' && (() => {
+                      const galleryImages: string[] = (Array.isArray(selectedProject.images) ? selectedProject.images : [selectedProject.images])
+                        .filter(Boolean)
+                        .map((img: string) => getValidSrc(img, selectedProject.title));
+                      const safeImages = galleryImages.length ? galleryImages : [getValidSrc(null, selectedProject.title)];
+                      const activeIndex = Math.min(selectedProject.currentImageIndex || 0, safeImages.length - 1);
+                      const hasMultiple = safeImages.length > 1;
+                      const goTo = (i: number) => setSelectedProject({ ...selectedProject, currentImageIndex: i });
+
+                      return (
                       <div className="space-y-4">
                         <div className="relative w-full aspect-video overflow-hidden bg-zinc-900/50 border border-zinc-800/40 rounded-2xl flex items-center justify-center shadow-inner">
                           {/* Blurred Background for Portrait Images */}
                           <div
                             className="absolute inset-0 scale-110 blur-2xl opacity-20 pointer-events-none"
                             style={{
-                              backgroundImage: `url(${getValidSrc(selectedProject.images ? (Array.isArray(selectedProject.images) ? selectedProject.images[selectedProject.currentImageIndex || 0] : selectedProject.images) : null, selectedProject.title)})`,
+                              backgroundImage: `url(${safeImages[activeIndex]})`,
                               backgroundSize: 'cover',
                               backgroundPosition: 'center'
                             }}
                           />
 
                           <AnimatePresence mode="wait">
-                            <motion.div
-                              key={selectedProject.currentImageIndex || 0}
+                            <motion.button
+                              key={activeIndex}
+                              type="button"
+                              onClick={() => setLightboxOpen(true)}
                               initial={{ opacity: 0, scale: 0.95 }}
                               animate={{ opacity: 1, scale: 1 }}
                               exit={{ opacity: 0, scale: 1.05 }}
                               transition={{ duration: 0.4 }}
-                              className="relative z-10 w-full h-full p-2"
+                              className="relative z-10 w-full h-full p-2 cursor-zoom-in group/img"
+                              aria-label="Enlarge screenshot"
                             >
                               <Image
-                                src={getValidSrc(selectedProject.images ? (Array.isArray(selectedProject.images) ? selectedProject.images[selectedProject.currentImageIndex || 0] : selectedProject.images) : null, selectedProject.title)}
+                                src={safeImages[activeIndex]}
                                 alt={selectedProject.title || "Project image"}
                                 fill
+                                sizes="(max-width: 1024px) 100vw, 75vw"
                                 className="object-contain"
                               />
-                            </motion.div>
+                              <span className="absolute bottom-3 right-3 w-9 h-9 flex items-center justify-center rounded-full bg-black/60 border border-white/15 text-white opacity-0 group-hover/img:opacity-100 transition-opacity duration-200 shadow-lg">
+                                <ZoomIn size={16} />
+                              </span>
+                            </motion.button>
                           </AnimatePresence>
+
+                          {/* Manual slide arrows */}
+                          {hasMultiple && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); goTo((activeIndex - 1 + safeImages.length) % safeImages.length); }}
+                                aria-label="Previous screenshot"
+                                className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 flex items-center justify-center rounded-full bg-black/50 backdrop-blur-sm border border-white/10 text-white hover:bg-white hover:text-black transition-all duration-200 shadow-lg"
+                              >
+                                <ChevronLeft size={20} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); goTo((activeIndex + 1) % safeImages.length); }}
+                                aria-label="Next screenshot"
+                                className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 flex items-center justify-center rounded-full bg-black/50 backdrop-blur-sm border border-white/10 text-white hover:bg-white hover:text-black transition-all duration-200 shadow-lg"
+                              >
+                                <ChevronRight size={20} />
+                              </button>
+                              <span className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-sm border border-white/10 text-[10px] font-mono font-bold text-white/90">
+                                {activeIndex + 1} / {safeImages.length}
+                              </span>
+                            </>
+                          )}
                         </div>
 
                         {/* Thumbnails */}
-                        {Array.isArray(selectedProject.images) && selectedProject.images.length > 1 && (
+                        {hasMultiple && (
                           <div className="flex flex-wrap gap-3">
-                            {selectedProject.images.map((img: string, i: number) => (
+                            {safeImages.map((img: string, i: number) => (
                               <button
                                 key={i}
-                                onClick={() => setSelectedProject({ ...selectedProject, currentImageIndex: i })}
-                                className={`relative w-20 h-20 border-2 transition-all rounded-lg overflow-hidden ${(selectedProject.currentImageIndex || 0) === i ? 'border-cyan-400 ring-2 ring-cyan-400/20 opacity-100' : 'border-transparent opacity-40 hover:opacity-80'
+                                onClick={() => goTo(i)}
+                                className={`relative w-20 h-20 border-2 transition-all rounded-lg overflow-hidden ${activeIndex === i ? 'border-cyan-400 ring-2 ring-cyan-400/20 opacity-100' : 'border-transparent opacity-40 hover:opacity-80'
                                   }`}
                               >
-                                <Image src={getValidSrc(img)} fill sizes="80px" className="object-cover" alt="Thumbnail" />
+                                <Image src={img} fill sizes="80px" className="object-cover" alt="Thumbnail" />
                               </button>
                             ))}
                           </div>
                         )}
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Live Preview Tab */}
                     {modalPreviewTab === 'live' && selectedProject.live && (
@@ -1292,6 +1486,26 @@ function MainPortfolioContent() {
               </motion.div>
             </motion.div>
           )}
+        </AnimatePresence>
+
+        {/* Screenshot Lightbox */}
+        <AnimatePresence>
+          {lightboxOpen && selectedProject && (() => {
+            const lbImages: string[] = (Array.isArray(selectedProject.images) ? selectedProject.images : [selectedProject.images])
+              .filter(Boolean)
+              .map((img: string) => getValidSrc(img, selectedProject.title));
+            const safeLb = lbImages.length ? lbImages : [getValidSrc(null, selectedProject.title)];
+            const lbIndex = Math.min(selectedProject.currentImageIndex || 0, safeLb.length - 1);
+            return (
+              <ScreenshotLightbox
+                images={safeLb}
+                index={lbIndex}
+                title={selectedProject.title}
+                onClose={() => setLightboxOpen(false)}
+                onIndexChange={(i) => setSelectedProject({ ...selectedProject, currentImageIndex: i })}
+              />
+            );
+          })()}
         </AnimatePresence>
 
 
